@@ -1,0 +1,245 @@
+---
+title: Build a Modern Blog with Next.js
+description: A step-by-step guide to building a blog with markdown rendering, syntax highlighting, and a table of contents using Next.js and MDX.
+image: /images/blog/blog-post-1.jpg
+date: "2023-04-15"
+authors:
+  - shadcn
+---
+
+Building a modern blog doesn't have to be complicated. With **Next.js**, **MDX**, and a few carefully chosen libraries, you can create a blog that supports rich markdown rendering, beautiful syntax highlighting, and an auto-generated table of contents.
+
+In this post, we'll walk through the key pieces that make it all work.
+
+## Setting Up the Project
+
+Start by creating a new Next.js project with TypeScript and Tailwind CSS:
+
+```bash
+npx create-next-app@latest my-blog --typescript --tailwind
+cd my-blog
+```
+
+Install the dependencies we'll need for markdown processing:
+
+```bash
+npm install contentlayer next-contentlayer rehype-pretty-code rehype-slug rehype-autolink-headings remark-gfm shiki
+```
+
+### Configuring Contentlayer
+
+Contentlayer transforms your MDX files into type-safe JSON data. Create a `contentlayer.config.js` at the root of your project:
+
+```js title="contentlayer.config.js"
+import { defineDocumentType, makeSource } from "contentlayer/source-files"
+
+export const Post = defineDocumentType(() => ({
+  name: "Post",
+  filePathPattern: `blog/**/*.mdx`,
+  contentType: "mdx",
+  fields: {
+    title: { type: "string", required: true },
+    description: { type: "string" },
+    date: { type: "date", required: true },
+    published: { type: "boolean", default: true },
+    image: { type: "string", required: true },
+  },
+}))
+
+export default makeSource({
+  contentDirPath: "./content",
+  documentTypes: [Post],
+})
+```
+
+### Integrating with Next.js
+
+Wrap your Next.js config to enable Contentlayer:
+
+```js title="next.config.js"
+const { withContentlayer } = require("next-contentlayer")
+
+module.exports = withContentlayer({
+  reactStrictMode: true,
+})
+```
+
+## Markdown Rendering with MDX
+
+MDX lets you use JSX components inside your markdown. This means you can embed interactive components, custom callouts, and styled elements directly in your blog posts.
+
+Here's how the `Mdx` component works:
+
+```tsx title="components/mdx-components.tsx"
+import { useMDXComponent } from "next-contentlayer/hooks"
+
+const components = {
+  h1: ({ className, ...props }) => (
+    <h1 className="mt-2 text-4xl font-bold tracking-tight" {...props} />
+  ),
+  h2: ({ className, ...props }) => (
+    <h2 className="mt-10 border-b pb-1 text-3xl font-semibold" {...props} />
+  ),
+  pre: ({ className, ...props }) => (
+    <pre className="mb-4 mt-6 overflow-x-auto rounded-lg border bg-black py-4" {...props} />
+  ),
+  code: ({ className, ...props }) => (
+    <code className="relative rounded border px-[0.3rem] py-[0.2rem] font-mono text-sm" {...props} />
+  ),
+}
+
+export function Mdx({ code }: { code: string }) {
+  const Component = useMDXComponent(code)
+  return <Component components={components} />
+}
+```
+
+## Syntax Highlighting
+
+For syntax highlighting, we use `rehype-pretty-code` with the **Shiki** highlighter. It supports dozens of languages and themes out of the box.
+
+Here's a Python example:
+
+```python
+def fibonacci(n: int) -> list[int]:
+    """Generate the first n Fibonacci numbers."""
+    sequence = []
+    a, b = 0, 1
+    for _ in range(n):
+        sequence.append(a)
+        a, b = b, a + b
+    return sequence
+
+print(fibonacci(10))
+# Output: [0, 1, 1, 2, 3, 5, 8, 13, 21, 34]
+```
+
+And a TypeScript example with highlighted lines:
+
+```ts
+interface BlogPost {
+  title: string
+  description?: string
+  date: string
+  slug: string
+  content: string
+}
+
+async function getPost(slug: string): Promise<BlogPost | null> {
+  const post = allPosts.find((p) => p.slug === slug)
+  return post ?? null
+}
+```
+
+### Configuring the Highlighter
+
+Add `rehype-pretty-code` to your Contentlayer config:
+
+```js
+mdx: {
+  rehypePlugins: [
+    rehypeSlug,
+    [rehypePrettyCode, {
+      theme: "github-dark",
+      onVisitLine(node) {
+        if (node.children.length === 0) {
+          node.children = [{ type: "text", value: " " }]
+        }
+      },
+    }],
+    [rehypeAutolinkHeadings, {
+      properties: {
+        className: ["subheading-anchor"],
+        ariaLabel: "Link to section",
+      },
+    }],
+  ],
+}
+```
+
+## Building the Table of Contents
+
+A table of contents helps readers navigate long posts. We generate it from the markdown headings using `mdast-util-toc` and `remark`.
+
+### Extracting Headings
+
+The `getTableOfContents` function parses raw markdown and returns a nested structure:
+
+```ts title="lib/toc.ts"
+import { toc } from "mdast-util-toc"
+import { remark } from "remark"
+
+export async function getTableOfContents(content: string) {
+  const result = await remark().use(getTocPlugin).process(content)
+  return result.data
+}
+```
+
+### Rendering the TOC Component
+
+The TOC component uses an **IntersectionObserver** to highlight the currently visible section as the user scrolls:
+
+```tsx title="components/toc.tsx"
+function useActiveItem(itemIds: string[]) {
+  const [activeId, setActiveId] = useState("")
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            setActiveId(entry.target.id)
+          }
+        })
+      },
+      { rootMargin: "0% 0% -80% 0%" }
+    )
+
+    itemIds.forEach((id) => {
+      const el = document.getElementById(id)
+      if (el) observer.observe(el)
+    })
+
+    return () => observer.disconnect()
+  }, [itemIds])
+
+  return activeId
+}
+```
+
+## Styling with Tailwind CSS
+
+The `@tailwindcss/typography` plugin provides beautiful prose styles out of the box. Combined with custom styles for code blocks, you get a polished reading experience:
+
+```css title="styles/mdx.css"
+[data-rehype-pretty-code-fragment] code {
+  @apply grid min-w-full break-words rounded-none border-0 bg-transparent p-0 text-sm;
+  counter-reset: line;
+}
+
+[data-rehype-pretty-code-fragment] .line {
+  @apply px-4 py-1;
+}
+
+[data-rehype-pretty-code-fragment] .line--highlighted {
+  @apply bg-slate-300 bg-opacity-10;
+}
+```
+
+## Putting It All Together
+
+With these pieces in place, your blog post page brings everything together:
+
+1. **Contentlayer** processes your MDX files at build time
+2. **rehype-pretty-code** applies syntax highlighting to code blocks
+3. **rehype-slug** adds `id` attributes to headings
+4. **mdast-util-toc** generates the table of contents
+5. The **IntersectionObserver** tracks which section is currently visible
+
+The result is a fast, accessible, and beautiful blog that works entirely with static generation — no client-side markdown parsing needed.
+
+## Conclusion
+
+Building a blog with Next.js and MDX gives you the best of both worlds: the simplicity of markdown for writing content, and the power of React for building interactive components. Combined with syntax highlighting and a table of contents, your readers get a top-tier reading experience.
+
+Happy blogging!
